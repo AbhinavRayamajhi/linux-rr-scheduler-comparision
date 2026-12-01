@@ -10,6 +10,7 @@
 #include <linux/proc_fs.h>
 #include <linux/errno.h>
 #include <linux/uaccess.h>
+#include <linux/minmax.h>
 
 #define MAX_ITEMS_CAPTURED 10000
 #define PROC_FILE_NAME "sched_capture"
@@ -74,10 +75,39 @@ static ssize_t write_to_proc(struct file * fil, const char __user* usr, size_t s
     return size;
 }
 
+// Read operation for proc_ops
+static ssize_t read_from_proc(struct file* fil, char __user* usr, size_t size, loff_t* offset)
+{
+    if(atomic_read(&is_recording)) 
+        return -EBUSY;
+
+    int num_events = atomic_read(&event_counter);
+
+    size_t total_size;
+    if (num_events >= MAX_ITEMS_CAPTURED)
+        total_size = MAX_ITEMS_CAPTURED * sizeof(struct event_info);
+    else
+        total_size = num_events * sizeof(struct event_info);
+
+    if (*offset >= total_size) return 0;
+
+    size_t bytes_to_read = min_t(size_t, total_size - *offset, size);
+    size_t res = copy_to_user(usr, (unsigned char *)sched_switch_capture + *offset, bytes_to_read);
+
+    if (res > 0)
+    {
+        printk("Error: Invalid User\n");
+        return -EFAULT;
+    }
+    *offset += bytes_to_read;
+    return bytes_to_read;
+}
+
 // Allowed operations for current proc file
 static const struct proc_ops file_operations =
 {
-    .proc_write = write_to_proc
+    .proc_write = write_to_proc,
+    .proc_read = read_from_proc,
 };
 
 // Find the sched_switch tracepoint and store it
