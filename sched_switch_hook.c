@@ -9,9 +9,11 @@
 #include <linux/sched/clock.h>
 #include <linux/proc_fs.h>
 #include <linux/errno.h>
+#include <linux/uaccess.h>
 
 #define MAX_ITEMS_CAPTURED 10000
 #define PROC_FILE_NAME "sched_capture"
+#define INSTR_BUFFER_SIZE 16
 
 // Struct to hold the capture info
 struct event_info
@@ -23,16 +25,62 @@ struct event_info
     u64 current_time;
 };
 
-static const struct proc_ops file_operations = {};
-
-// Linear buffer that gets exposed to user program
-static struct event_info sched_switch_capture[MAX_ITEMS_CAPTURED];
-
 // Counter for linear buffer
 static atomic_t event_counter = ATOMIC_INIT(0);
-
-// Find the tracepoint and store it
+// Start/stop flag for context switch recording
+static atomic_t is_recording = ATOMIC_INIT(0);
+// Linear buffer that gets exposed to user program
+static struct event_info sched_switch_capture[MAX_ITEMS_CAPTURED];
+// Pointer to current tracepoint
 static struct tracepoint* current_tracepoint = NULL;
+
+
+// Write operation for proc_ops
+static ssize_t write_to_proc(struct file * fil, const char __user* usr, size_t size, loff_t* offset)
+{
+    // Local buffer used to move instructions from user to proc fs
+    char instr_buf[INSTR_BUFFER_SIZE];
+
+    if (INSTR_BUFFER_SIZE - 1 < size)
+    {
+        printk("Error: Instruction Size is too large\n");
+        return -E2BIG;
+    }
+
+    size_t res = copy_from_user(instr_buf, usr, size);
+    if (res > 0) 
+    {
+        printk("Error: Invalid User\n");
+        return -EFAULT;
+    }
+
+    instr_buf[size] = '\0';
+
+    if(!strncmp(instr_buf, "start\n", 6))
+    {
+        atomic_set(&event_counter, 0);
+        atomic_set(&is_recording, 1);
+    }
+    else if (!strncmp(instr_buf, "stop\n", 5))
+    {
+        atomic_set(&is_recording, 0);
+    }
+    else
+    {
+        printk("Error: Invalid instruction\n");
+        return -EINVAL;
+    }
+
+    return size;
+}
+
+// Allowed operations for current proc file
+static const struct proc_ops file_operations =
+{
+    .proc_write = write_to_proc
+};
+
+// Find the sched_switch tracepoint and store it
 static void find_tracepoint(struct tracepoint *tp, void *priv)
 {
     char *tracepoint_to_find = "sched_switch";
@@ -40,9 +88,6 @@ static void find_tracepoint(struct tracepoint *tp, void *priv)
     if (!strcmp(tp->name, tracepoint_to_find))
         current_tracepoint = tp;
 }
-
-// Start/stop flag
-static atomic_t is_recording = ATOMIC_INIT(0);
 
 // Probe to get info during context switch
 static void handler(void* priv,
