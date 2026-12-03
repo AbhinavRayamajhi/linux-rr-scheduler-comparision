@@ -5,15 +5,21 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <time.h>
+#include <fcntl.h>
 
 #define MAX_CHILDREN 4
 #define READ_END 0
 #define WRITE_END 1
 
+#define EVENT_INFO_SIZE 40
+#define MAX_EVENTS 10000
+
 pid_t child_pid[MAX_CHILDREN];
 int num_children = 0;
 
 double burn_times_ms[MAX_CHILDREN] = {500, 1000, 2000, 4000};
+
+
 
 int do_something(double time_ms) {
 
@@ -97,9 +103,25 @@ int main(void) {
     }
 
     // Parent only since all children return in the for loop
+
+    // Open proc file and send start to start recording
+    int proc_file = open("/proc/sched_capture", O_RDWR);
+
+    if(proc_file == -1) {
+        perror("Proc file open failed");
+        return EXIT_FAILURE;
+    }
+
+    if (write(proc_file, "start\n", 6) != 6) {
+        perror("Proc file write failed");
+        return EXIT_FAILURE;
+    }
+
     close(pipe_ends[READ_END]);
+    // Release the children by closing the write end
     close(pipe_ends[WRITE_END]);
 
+    // Wait for each child
     for (int i = 0; i < num_children; ++i) {
 
         int status;
@@ -113,6 +135,33 @@ int main(void) {
         if (WIFSIGNALED(status)) {
             printf("Child (PID %d) killed by signal: %d\n", wpid, WTERMSIG(status));
         }
+    }
+
+    // Stop recording
+    if (write(proc_file, "stop\n", 5) != 5) {
+        perror("Proc file write failed");
+        return EXIT_FAILURE;
+    }
+
+    void *data = malloc(MAX_EVENTS * EVENT_INFO_SIZE);
+    int offset = 0;
+    int current = 0;
+
+    while ((current = read(proc_file, data + offset, EVENT_INFO_SIZE * 100))) {
+
+        if (current == -1) {
+            perror("Proc file read failed");
+            return EXIT_FAILURE;
+        }
+
+        offset += current;
+    }
+
+    printf("Num events: %d\n", offset / EVENT_INFO_SIZE);
+
+    if (close(proc_file) == -1) {
+        perror("Close failed");
+        return EXIT_FAILURE;
     }
 
     return 0;
