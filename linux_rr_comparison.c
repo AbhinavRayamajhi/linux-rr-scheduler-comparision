@@ -14,14 +14,25 @@
 #define EVENT_INFO_SIZE 40
 #define MAX_EVENTS 10000
 
+struct event_info
+{
+    char name[16];
+    int prev_pid;
+    int next_pid;
+    unsigned int state;
+    uint64_t current_time;
+};
+
 pid_t child_pid[MAX_CHILDREN];
 int num_children = 0;
 
 double burn_times_ms[MAX_CHILDREN] = {500, 1000, 2000, 4000};
 
+uint64_t child_runtime[MAX_CHILDREN] = {0};
+uint64_t child_first_run_time[MAX_CHILDREN] = {0};
+uint64_t child_completion_time[MAX_CHILDREN]= {0};
 
-
-int do_something(double time_ms) {
+int burn_CPU(double time_ms) {
 
     // Clocks to calculate elapsed time in current child process
     // CLOCK_PROCESS_CPUTIME_ID only calculates time elapsed inside current process
@@ -93,7 +104,7 @@ int main(void) {
             close(pipe_ends[READ_END]);
 
             // Children call their respective CPU burning tasks
-            int res = do_something(burn_times_ms[i]);
+            int res = burn_CPU(burn_times_ms[i]);
 
             return res;
         }
@@ -157,11 +168,54 @@ int main(void) {
         offset += current;
     }
 
-    printf("Num events: %d\n", offset / EVENT_INFO_SIZE);
-
     if (close(proc_file) == -1) {
         perror("Close failed");
+        free(data);
         return EXIT_FAILURE;
+    }
+
+    uint64_t prev_time[MAX_CHILDREN] = {0};
+    int in_cpu_flag[MAX_CHILDREN] = {0};
+    struct event_info* cur_data;
+
+    for (int i = 0; i < offset; i += EVENT_INFO_SIZE) {
+
+        cur_data = (struct event_info*) (data + i);
+
+        for (int child = 0; child < MAX_CHILDREN; ++child) {
+
+            if (cur_data->prev_pid == child_pid[child] && in_cpu_flag[child]) {
+
+                if (cur_data->state == 0 || cur_data->state == 128) {
+                    child_runtime[child] += cur_data->current_time - prev_time[child];
+                    child_completion_time[child] = cur_data->current_time;
+
+                    if(child_first_run_time[child] == 0)
+                        child_first_run_time[child] = prev_time[child];
+                }
+
+                continue;
+            }
+
+            if (cur_data->next_pid == child_pid[child]) {
+                prev_time[child] = cur_data->current_time;
+                in_cpu_flag[child] = 1;
+            }
+        }
+    }
+
+    uint64_t arrival_time = child_first_run_time[0];
+    for (int child = 1; child < MAX_CHILDREN; ++child) {
+        if (child_first_run_time[child] < arrival_time)
+            arrival_time = child_first_run_time[child];
+    }
+
+    for (int child = 0; child < MAX_CHILDREN; ++child) {
+        uint64_t turnaround_time = child_completion_time[child] - arrival_time;
+        printf("Child %d total running time(ms) = %f\n", child, child_runtime[child] / 1000000.0);
+        printf("Child %d turnaround time(ms)    = %f\n", child, turnaround_time / 1000000.0);
+        printf("Child %d response time(ms)      = %f\n", child, (child_first_run_time[child] - arrival_time) / 1000000.0);
+        printf("Child %d waiting time(ms)       = %f\n", child, (turnaround_time - child_runtime[child]) / 1000000.0);
     }
 
     return 0;
