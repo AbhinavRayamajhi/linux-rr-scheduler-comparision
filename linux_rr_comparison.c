@@ -7,12 +7,17 @@
 #include <time.h>
 #include <fcntl.h>
 
+#include "simulator.h"
+
 #define MAX_CHILDREN 4
 #define READ_END 0
 #define WRITE_END 1
 
 #define EVENT_INFO_SIZE 40
 #define MAX_EVENTS 10000
+
+#define QUANTUM_NS 4000000
+#define CONTEXT_SWITCH_COST_NS 0
 
 struct event_info
 {
@@ -215,7 +220,28 @@ int main(void) {
         printf("Child %d total running time(ms) = %f\n", child, child_runtime[child] / 1000000.0);
         printf("Child %d turnaround time(ms)    = %f\n", child, turnaround_time / 1000000.0);
         printf("Child %d response time(ms)      = %f\n", child, (child_first_run_time[child] - arrival_time) / 1000000.0);
-        printf("Child %d waiting time(ms)       = %f\n", child, (turnaround_time - child_runtime[child]) / 1000000.0);
+        printf("Child %d waiting time(ms)       = %f\n\n", child, (turnaround_time - child_runtime[child]) / 1000000.0);
+    }
+
+    struct job jobs[MAX_CHILDREN];
+
+    for (int child = 0; child < MAX_CHILDREN; ++child) {
+        jobs[child].arrival_time = 0;
+        jobs[child].burst_time = child_runtime[child];
+        jobs[child].remaining_time = child_runtime[child];
+        jobs[child].first_run_time = UINT64_MAX;
+        jobs[child].completion_time = 0;
+    }
+
+    simulate_round_robin(jobs, MAX_CHILDREN, QUANTUM_NS, CONTEXT_SWITCH_COST_NS);
+
+    printf("Simulator Results\n");
+    for (int child = 0; child < MAX_CHILDREN; ++child) {
+        uint64_t turnaround_time = jobs[child].completion_time - jobs[child].arrival_time;
+        printf("Child %d total running time(ms) = %f\n", child, jobs[child].burst_time / 1000000.0);
+        printf("Child %d turnaround time(ms)    = %f\n", child, turnaround_time / 1000000.0);
+        printf("Child %d response time(ms)      = %f\n", child, (jobs[child].first_run_time - jobs[child].arrival_time) / 1000000.0);
+        printf("Child %d waiting time(ms)       = %f\n\n", child, (turnaround_time -jobs[child].burst_time) / 1000000.0);
     }
 
     return 0;

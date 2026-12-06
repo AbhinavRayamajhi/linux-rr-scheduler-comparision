@@ -10,3 +10,6 @@
 # Copied source code in release and debug
 release/*.c
 debug/*.c
+
+# Build file for rr simulator
+linux_rr
