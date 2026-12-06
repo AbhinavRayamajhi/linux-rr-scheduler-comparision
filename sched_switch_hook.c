@@ -12,19 +12,9 @@
 #include <linux/uaccess.h>
 #include <linux/minmax.h>
 
-#define MAX_ITEMS_CAPTURED 10000
-#define PROC_FILE_NAME "sched_capture"
-#define INSTR_BUFFER_SIZE 16
+#include "sched_capture.h"
 
-// Struct to hold the capture info
-struct event_info
-{
-    char name[TASK_COMM_LEN];
-    int prev_pid;
-    int next_pid;
-    unsigned int state;
-    u64 current_time;
-};
+#define INSTR_BUFFER_SIZE 16
 
 // Counter for linear buffer
 static atomic_t event_counter = ATOMIC_INIT(0);

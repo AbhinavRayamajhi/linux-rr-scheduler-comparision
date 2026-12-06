@@ -7,26 +7,18 @@
 #include <time.h>
 #include <fcntl.h>
 
+#include "sched_capture.h"
 #include "simulator.h"
+#include "workload.h"
 
 #define MAX_CHILDREN 4
 #define READ_END 0
 #define WRITE_END 1
 
-#define EVENT_INFO_SIZE 40
-#define MAX_EVENTS 10000
+#define EVENT_INFO_SIZE sizeof(struct event_info)
 
 #define QUANTUM_NS 4000000
 #define CONTEXT_SWITCH_COST_NS 0
-
-struct event_info
-{
-    char name[16];
-    int prev_pid;
-    int next_pid;
-    unsigned int state;
-    uint64_t current_time;
-};
 
 pid_t child_pid[MAX_CHILDREN];
 int num_children = 0;
@@ -36,42 +28,6 @@ double burn_times_ms[MAX_CHILDREN] = {500, 1000, 2000, 4000};
 uint64_t child_runtime[MAX_CHILDREN] = {0};
 uint64_t child_first_run_time[MAX_CHILDREN] = {0};
 uint64_t child_completion_time[MAX_CHILDREN]= {0};
-
-int burn_CPU(double time_ms) {
-
-    // Clocks to calculate elapsed time in current child process
-    // CLOCK_PROCESS_CPUTIME_ID only calculates time elapsed inside current process
-    struct timespec start, now;
-    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &start) == -1) {
-        perror("Could not get clock time");
-        return 1;
-    }
-
-    // Volatile is necessary to ensure compiler does not optimize loop
-    volatile uint64_t work_result = 0;
-
-    while (1) {
-
-        for (int i = 0; i < 10000000; ++i) {
-            work_result += i * 3;
-        }
-
-        if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now) == -1) {
-            perror("Could not get clock time");
-            return 1;
-        }
-
-        double elapsed_time = (now.tv_sec - start.tv_sec) * 1000.0
-                            + (now.tv_nsec - start.tv_nsec) / 1000000.0;
-
-        if (elapsed_time >= time_ms) {
-            printf("Child (PID %d, Time: %f) finished\n", getpid(), elapsed_time);
-            break;
-        }
-    }
-
-    return 0;
-}
 
 int main(void) {
 
@@ -109,7 +65,7 @@ int main(void) {
             close(pipe_ends[READ_END]);
 
             // Children call their respective CPU burning tasks
-            int res = burn_CPU(burn_times_ms[i]);
+            int res = spin_cpu_ms(burn_times_ms[i]);
 
             return res;
         }
@@ -159,7 +115,7 @@ int main(void) {
         return EXIT_FAILURE;
     }
 
-    void *data = malloc(MAX_EVENTS * EVENT_INFO_SIZE);
+    void *data = malloc(MAX_ITEMS_CAPTURED * EVENT_INFO_SIZE);
     int offset = 0;
     int current = 0;
 
