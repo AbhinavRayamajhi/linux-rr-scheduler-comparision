@@ -47,7 +47,7 @@ static ssize_t write_to_proc(struct file * fil, const char __user* usr, size_t s
 
     instr_buf[size] = '\0';
 
-    if(!strncmp(instr_buf, "start\n", 6))
+    if (!strncmp(instr_buf, "start\n", 6))
     {
         atomic_set(&event_counter, 0);
         atomic_set(&is_recording, 1);
@@ -68,7 +68,7 @@ static ssize_t write_to_proc(struct file * fil, const char __user* usr, size_t s
 // Read operation for proc_ops
 static ssize_t read_from_proc(struct file* fil, char __user* usr, size_t size, loff_t* offset)
 {
-    if(atomic_read(&is_recording)) 
+    if (atomic_read(&is_recording)) 
         return -EBUSY;
 
     int num_events = atomic_read(&event_counter);
@@ -140,7 +140,7 @@ static int custom_init(void)
         return -ENOENT;
     }
 
-    if(!proc_create(PROC_FILE_NAME, 0600, NULL, &file_operations))
+    if (!proc_create(PROC_FILE_NAME, 0600, NULL, &file_operations))
     {
         printk("Error : Unable to create proc file\n");
         return -ENOMEM;
@@ -148,10 +148,10 @@ static int custom_init(void)
 
     int register_failed = tracepoint_probe_register(current_tracepoint, handler, NULL);
 
-    if(register_failed)
+    if (register_failed)
     {
         printk("Error : Tracepoint registration failed\n");
-        remove_proc_entry(PROC_FILE_NAME, NULL);
+        remove_proc_entry(PROC_FILE_NAME, NULL); // Have to remove proc file if tracepoint register fails
         return register_failed;
     }
 
@@ -163,21 +163,10 @@ static void custom_exit(void)
     tracepoint_probe_unregister(current_tracepoint, handler, NULL);
     tracepoint_synchronize_unregister();
 
-    if(atomic_read(&event_counter) >= MAX_ITEMS_CAPTURED)
+    if (atomic_read(&event_counter) >= MAX_ITEMS_CAPTURED)
         printk("Events recorded: %d\n", MAX_ITEMS_CAPTURED);
     else
         printk("Events recorded: %d\n", atomic_read(&event_counter));
-
-    for (int i = 0; i < 3; ++i)
-    {
-        printk("Event %d: %s prev_pid: %d next_pid: %d state: %u time: %llu\n",
-                i,
-                sched_switch_capture[i].name,
-                sched_switch_capture[i].prev_pid,
-                sched_switch_capture[i].next_pid,
-                sched_switch_capture[i].state,
-                sched_switch_capture[i].current_time);
-    }
 
     remove_proc_entry(PROC_FILE_NAME, NULL);
 
