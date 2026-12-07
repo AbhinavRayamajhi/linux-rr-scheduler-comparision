@@ -21,7 +21,11 @@
 
 #define BURN_TIME_MS 500
 #define QUANTUM_NS 4000000
-#define CONTEXT_SWITCH_COST_NS 0
+#define CONTEXT_SWITCH_COST_NS 100000
+
+#define METRICS_SIZE 10
+#define REAL_AVG_INDEX (MAX_CHILDREN * 2)
+#define SIMULATED_AVG_INDEX (REAL_AVG_INDEX + 1)
 
 struct child_stats {
     pid_t pid;
@@ -30,10 +34,22 @@ struct child_stats {
     uint64_t completion_ns;
 };
 
+struct child_metrics {
+    double total_runtime_ms;
+    double turnaround_time_ms;
+    double response_time_ms;
+    double waiting_time_ms;
+};
+
 void spawn_children(struct child_stats* children, int pipe_ends[TOTAL_ENDS]);
 void start_release_wait_stop(int proc_file, int pipe_ends[TOTAL_ENDS]);
 void read_events(void* data, int proc_file, size_t* bytes_out);
 void analyze_events(const void* data, const size_t bytes, struct child_stats* children, uint64_t* arrival_time);
+void calculate_metrics(const struct child_stats* children,
+                       const uint64_t arrival_time,
+                       const struct job* jobs,
+                       struct child_metrics* metrics);
+void print_metrics(struct child_metrics* metrics);
 
 int main(void) {
 
@@ -69,40 +85,26 @@ int main(void) {
     uint64_t arrival_time;
     analyze_events(data, bytes_out, children, &arrival_time);
 
-    for (int child = 0; child < MAX_CHILDREN; ++child) {
-        uint64_t turnaround_time = children[child].completion_ns - arrival_time;
-        printf("Child %d total running time(ms) = %f\n", child, children[child].measured_burst_ns / 1000000.0);
-        printf("Child %d turnaround time(ms)    = %f\n", child, turnaround_time / 1000000.0);
-        printf("Child %d response time(ms)      = %f\n", child, (children[child].first_run_ns - arrival_time) / 1000000.0);
-        printf("Child %d waiting time(ms)       = %f\n\n", child, (turnaround_time - children[child].measured_burst_ns) / 1000000.0);
-    }
-
     struct job jobs[MAX_CHILDREN];
-
+    // Assuming all children arrive at 0 in simulation
     for (int child = 0; child < MAX_CHILDREN; ++child) {
-        jobs[child].arrival_time = 0;
         jobs[child].burst_time = children[child].measured_burst_ns;
         jobs[child].remaining_time = children[child].measured_burst_ns;
         jobs[child].first_run_time = UINT64_MAX;
         jobs[child].completion_time = 0;
     }
-
     simulate_round_robin(jobs, MAX_CHILDREN, QUANTUM_NS, CONTEXT_SWITCH_COST_NS);
 
-    printf("Simulator Results\n");
-    for (int child = 0; child < MAX_CHILDREN; ++child) {
-        uint64_t turnaround_time = jobs[child].completion_time - jobs[child].arrival_time;
-        printf("Child %d total running time(ms) = %f\n", child, jobs[child].burst_time / 1000000.0);
-        printf("Child %d turnaround time(ms)    = %f\n", child, turnaround_time / 1000000.0);
-        printf("Child %d response time(ms)      = %f\n", child, (jobs[child].first_run_time - jobs[child].arrival_time) / 1000000.0);
-        printf("Child %d waiting time(ms)       = %f\n\n", child, (turnaround_time -jobs[child].burst_time) / 1000000.0);
-    }
+    struct child_metrics metrics[METRICS_SIZE] = {0};
+    calculate_metrics(children, arrival_time, jobs, metrics);
+    print_metrics(metrics);
 
+    free(data);
     return 0;
 }
 
-// If a fork or read fails, the program will exit, meaning parent's write end will be closed and all the
-// blocked children will release and burn the CPU time unsupervised
+// If a fork or read fails, the program will exit, meaning parent's write end will be closed and all the blocked
+// children will release and burn the CPU time unsupervised
 void spawn_children(struct child_stats* children, int pipe_ends[TOTAL_ENDS]) {
 
     for (int child = 0 ; child < MAX_CHILDREN; ++child) {
@@ -117,9 +119,9 @@ void spawn_children(struct child_stats* children, int pipe_ends[TOTAL_ENDS]) {
         else if (pid == 0) {
             /*
             If read is called on an empty pipe, the read will block. If the write end is closed, then all read
-            currently blocking will return 0. We can use this to have all children close their write end, read
-            and enter a blocked state. Then the parent will close its write end, which will cause all reads to
-            return 0 and release all the children at the same time
+            currently blocking will return 0. We can use this to have all children close their write end, read and
+            enter a blocked state. Then the parent will close its write end, which will cause all reads to return 0 and
+            release all the children at the same time
             */
             char temp_buf[1];
 
@@ -234,3 +236,74 @@ void analyze_events(const void* data, const size_t bytes, struct child_stats* ch
             *arrival_time = children[child].first_run_ns;
     }
 }
+
+void add_metric_to_avg(struct child_metrics* avg, struct child_metrics* child) {
+
+    avg->total_runtime_ms += child->total_runtime_ms;
+    avg->turnaround_time_ms += child->turnaround_time_ms;
+    avg->response_time_ms += child->response_time_ms;
+    avg->waiting_time_ms += child->waiting_time_ms;
+}
+
+void average_out_metric(struct child_metrics * avg) {
+
+    avg->total_runtime_ms /= MAX_CHILDREN;
+    avg->turnaround_time_ms /= MAX_CHILDREN;
+    avg->response_time_ms /= MAX_CHILDREN;
+    avg->waiting_time_ms /= MAX_CHILDREN;
+}
+
+void calculate_metrics(const struct child_stats* children,
+                       const uint64_t arrival_time,
+                       const struct job* jobs,
+                       struct child_metrics* metrics) {
+
+    for (int child = 0; child < MAX_CHILDREN; ++child) {
+        uint64_t turnaround_time_ns = children[child].completion_ns - arrival_time;
+        metrics[child].total_runtime_ms = children[child].measured_burst_ns / 1000000.0;
+        metrics[child].turnaround_time_ms = turnaround_time_ns / 1000000.0;
+        metrics[child].response_time_ms = (children[child].first_run_ns - arrival_time) / 1000000.0;
+        metrics[child].waiting_time_ms = (turnaround_time_ns - children[child].measured_burst_ns) / 1000000.0;
+        add_metric_to_avg(&metrics[REAL_AVG_INDEX], &metrics[child]);
+    }
+
+    for (int child = 0; child < MAX_CHILDREN; ++child) {
+        // Assuming arrival_time is 0 for all children
+        uint64_t turnaround_time_ns = jobs[child].completion_time;
+        metrics[child + MAX_CHILDREN].total_runtime_ms = jobs[child].burst_time / 1000000.0;
+        metrics[child + MAX_CHILDREN].turnaround_time_ms = turnaround_time_ns / 1000000.0;
+        metrics[child + MAX_CHILDREN].response_time_ms = jobs[child].first_run_time / 1000000.0;
+        metrics[child + MAX_CHILDREN].waiting_time_ms = (turnaround_time_ns - jobs[child].burst_time) / 1000000.0;
+        add_metric_to_avg(&metrics[SIMULATED_AVG_INDEX], &metrics[child + MAX_CHILDREN]);
+    }
+
+    average_out_metric(&metrics[REAL_AVG_INDEX]);
+    average_out_metric(&metrics[SIMULATED_AVG_INDEX]);
+}
+
+void print_metrics(struct child_metrics* metrics) {
+
+    printf("\nReal average time:\n");
+    printf("Avg turnaround time(ms): %f\n", metrics[REAL_AVG_INDEX].turnaround_time_ms);
+    printf("Avg response time(ms):   %f\n", metrics[REAL_AVG_INDEX].response_time_ms);
+    printf("Avg waiting time(ms):    %f\n", metrics[REAL_AVG_INDEX].waiting_time_ms);
+
+    printf("\nSimulated average time:\n");
+    printf("Avg turnaround time(ms): %f\n", metrics[SIMULATED_AVG_INDEX].turnaround_time_ms);
+    printf("Avg response time(ms):   %f\n", metrics[SIMULATED_AVG_INDEX].response_time_ms);
+    printf("Avg waiting time(ms):    %f\n", metrics[SIMULATED_AVG_INDEX].waiting_time_ms);
+
+    for (int i = 0; i < MAX_CHILDREN * 2; ++i) {
+
+        if (i == 0) printf("\nReal children data:\n");
+        if (i == MAX_CHILDREN) printf("\nSimulated children data:\n");
+        printf("Child %d total running time(ms): %f\n", i % MAX_CHILDREN, metrics[i].total_runtime_ms);
+        printf("Child %d turnaround time(ms):    %f\n", i % MAX_CHILDREN, metrics[i].turnaround_time_ms);
+        printf("Child %d response time(ms):      %f\n", i % MAX_CHILDREN, metrics[i].response_time_ms);
+        printf("Child %d waiting time(ms):       %f\n", i % MAX_CHILDREN, metrics[i].waiting_time_ms);
+    }
+}
+
+
+
+

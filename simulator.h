@@ -5,7 +5,6 @@
 
 // Time in ns
 struct job {
-    uint64_t arrival_time;
     uint64_t burst_time;
     uint64_t remaining_time;
     uint64_t first_run_time;

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Simulator assumes all children arrive at 0 ns
 void simulate_round_robin(struct job* jobs, int count, uint64_t quantum, uint64_t context_switch_cost)
 {
     int jobs_remaining = 1;
