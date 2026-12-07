@@ -21,7 +21,7 @@
 
 #define BURN_TIME_MS 500
 #define QUANTUM_NS 4000000
-#define CONTEXT_SWITCH_COST_NS 100000
+#define CONTEXT_SWITCH_COST_NS 10000
 
 #define METRICS_SIZE 10
 #define REAL_AVG_INDEX (MAX_CHILDREN * 2)
@@ -282,6 +282,10 @@ void calculate_metrics(const struct child_stats* children,
 }
 
 void print_metrics(struct child_metrics* metrics) {
+
+    printf("\nQuantum(ms): %f\nContext switch cost(ms): %f\n\n",
+            QUANTUM_NS / 1000000.0,
+            CONTEXT_SWITCH_COST_NS / 1000000.0);
 
     printf("\nReal average time:\n");
     printf("Avg turnaround time(ms): %f\n", metrics[REAL_AVG_INDEX].turnaround_time_ms);
