@@ -1,22 +1,32 @@
-# Kernel
+# Directories
 KDIR := /lib/modules/$(shell uname -r)/build
-# Release
-RDIR := $(CURDIR)/release
-# Debug
-DDIR := $(CURDIR)/debug
+BDIR := $(CURDIR)/build
+MDIR := $(BDIR)/module
 
-.PHONY: all debug clean
+TARGET := $(BDIR)/linux_rr
 
-all:
-	mkdir -p $(RDIR)
-	cp -u sched_capture.h sched_switch_hook.c $(RDIR)
-	$(MAKE) -C $(KDIR) M=$(RDIR) modules
+# Compiler & Flags
+CC := gcc
+CFLAGS := -Wall -Wextra -Iinclude
 
-debug:
-	mkdir -p $(DDIR)
-	cp -u sched_capture.h sched_switch_hook.c $(DDIR)
-	$(MAKE) -C $(KDIR) M=$(DDIR) modules
+# Source & Headers
+SRCS := src/linux_rr_comparison.c src/simulator.c src/workload.c
+HDRS := include/simulator.h include/workload.h include/sched_capture.h
+
+
+.PHONY: all module clean
+
+all: module $(TARGET)
+
+module:
+	mkdir -p $(MDIR)
+	cp -u include/sched_capture.h src/sched_switch_hook.c src/Makefile $(MDIR)
+	$(MAKE) -C $(KDIR) M=$(MDIR) modules
+
+$(TARGET): $(SRCS) $(HDRS)
+	mkdir -p $(BDIR)
+	$(CC) $(CFLAGS) -o $@ $(SRCS)
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(RDIR) clean
-	$(MAKE) -C $(KDIR) M=$(DDIR) clean
+	-$(MAKE) -C $(KDIR) M=$(MDIR) clean
+	rm -rf $(BDIR)
