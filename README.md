@@ -43,7 +43,7 @@ The quantum for the rr simulator is 4ms and the context_switch_cost is 0.01ms. B
 
 ## RESULTS
 
-Example run:
+Example run on an Oracle Virtual Box VM with kernel (6.12.113+deb13-amd64) and one CPU:
 
 ```
 Child (PID 4522, Time: 505.016248) finished
@@ -102,7 +102,7 @@ Child 3 response time(ms):      12.030000
 Child 3 waiting time(ms):       3526.400789
 ```
 
-We can see that the average turnaround time, response time, and waiting time for the simulator are faster than the averages for the real scheduler (turnaround faster by 40.924013 ms, response time by 3.107578 ms and waiting time by 40.924013 ms). A possible reason for this could be that the actual scheduler has to deal with background tasks that are also competing for time on the CPU. This means that there is a context switch cost to switch in and out these background processes that is not present in the simulation.
+We can see that the average turnaround time, response time, and waiting time for the simulator are faster than the averages for the real scheduler (turnaround faster by 40.924013 ms, response time by 3.107578 ms and waiting time by 40.924013 ms). A possible reason for this could be that the actual scheduler has to deal with background tasks that are also competing for time on the CPU. This means that there is a context switch cost to switch in and out these background processes, while the simulator only accounts for the context switch cost for the 4 children. This may account for the gap, but I did not measure the difference.
 
 ## LIMITATIONS
 - Loading a Kernel module requires root access so it cannot run on the school server and needs to be built in a VM with the above mentioned requirements.
